@@ -1,0 +1,50 @@
+name: Private Azure demo
+on:
+  push:
+    branches: [demo]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-demo
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.ref == 'refs/heads/demo'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Copy only static portal pages
+        run: |
+          mkdir preview
+          cp -- *.html *.js *.css version.txt preview/
+          cp -R img preview/
+      - name: Require Microsoft invitation and pin the build
+        run: |
+          test -s preview/index.html
+          test -z "$(find preview -type l -print -quit)"
+          cp .github/preview-config.json preview/staticwebapp.config.json
+          printf '%s\n' "$GITHUB_SHA" > preview/build.txt
+      - uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1
+        with:
+          action: upload
+          azure_static_web_apps_api_token: ${{ secrets.ARIUS_PRIVATE_DEMO_TOKEN }}
+          production_branch: demo
+          app_location: preview
+          output_location: ''
+          skip_app_build: true
+          skip_api_build: true
+      - name: Check Microsoft sign-in
+        run: |
+          site=https://witty-forest-05b3f1e1e.5.azurestaticapps.net
+          for path in / /build.txt; do
+            curl -fsS --max-time 30 -D - -o /dev/null "$site$path" | grep -iE '^location: .*\.auth/login/aad'
+          done
+          echo "Demo $site • Tested build $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID • $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

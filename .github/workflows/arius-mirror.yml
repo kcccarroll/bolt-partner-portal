@@ -1,0 +1,35 @@
+name: Mirror demo to Azure Repos
+on:
+  push:
+    branches: [demo]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arius-demo-mirror
+  cancel-in-progress: false
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    if: github.ref == 'refs/heads/demo'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: demo
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pack the branch without running project code
+        run: |
+          git update-ref refs/heads/demo HEAD
+          git bundle create "$RUNNER_TEMP/demo.bundle" refs/heads/demo
+          git bundle verify "$RUNNER_TEMP/demo.bundle"
+      - name: Upload private bundle and notify Azure Pipelines
+        env:
+          UPLOAD: ${{ secrets.ARIUS_DEMO_BLOB }}
+          NOTIFY: ${{ secrets.ARIUS_DEMO_NOTIFY }}
+        run: |
+          curl -fsS --retry 3 -X PUT -H 'x-ms-blob-type: BlockBlob' --upload-file "$RUNNER_TEMP/demo.bundle" "$UPLOAD"
+          body='{"event":"sync"}'
+          sign=$(printf '%s' "$body" | openssl dgst -sha1 -hmac "$NOTIFY" -binary | xxd -p -c 40 | tr a-f A-F)
+          curl -fsS --retry 2 -H "X-Arius-Signature: $sign" -H 'Content-Type: application/json' --data-binary "$body" 'https://dev.azure.com/AriusGroup/_apis/public/distributedtask/webhooks/AriusDemoIncoming?api-version=6.0-preview' -o /dev/null
